@@ -1,0 +1,13 @@
+{
+  "name": "Secret Santa",
+  "short_name": "Santa",
+  "start_url": "/home",
+  "display": "standalone",
+  "background_color": "#123F2C",
+  "theme_color": "#123F2C",
+  "icons": [
+    { "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" },
+    { "src": "/icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "/apple-touch-icon.png", "sizes": "180x180", "type": "image/png" }
+  ]
+}

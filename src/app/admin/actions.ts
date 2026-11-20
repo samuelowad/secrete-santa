@@ -1,0 +1,130 @@
+'use server';
+
+import { randomBytes } from 'node:crypto';
+import { revalidatePath } from 'next/cache';
+import { after } from 'next/server';
+import { redirect } from 'next/navigation';
+import { eq, isNull } from 'drizzle-orm';
+import { z } from 'zod';
+import { db, schema } from '@/db';
+import { requireAdmin } from '@/lib/auth';
+import { getEvent, redrawLockAt } from '@/lib/event';
+import { DrawError, runDraw } from '@/lib/draw';
+import { notifyDrawn, sendClipReminders, sendEventChanged, sendRsvpCheck } from '@/lib/jobs';
+import { processPending } from '@/lib/video';
+import { now } from '@/lib/time';
+
+function done(msg: string): never {
+  revalidatePath('/admin');
+  redirect('/admin?msg=' + encodeURIComponent(msg));
+}
+
+export async function drawNow() {
+  await requireAdmin();
+  const ev = await getEvent();
+  try {
+    const ids = await runDraw(ev.id);
+    const sent = await notifyDrawn(ev.id);
+    done(`Draw done: ${ids.length} people, ${sent} emails sent.`);
+  } catch (e) {
+    if (e instanceof DrawError || (e instanceof Error && e.message.startsWith('Need at least'))) done(e.message);
+    throw e;
+  }
+}
+
+export async function redraw() {
+  await requireAdmin();
+  const ev = await getEvent();
+  if (now() > redrawLockAt(ev)) done('Too late to re-draw: people have already seen their targets.');
+  try {
+    const ids = await runDraw(ev.id, { redraw: true });
+    const sent = await notifyDrawn(ev.id);
+    done(`Re-drawn: ${ids.length} people, ${sent} emails sent. No more re-draws left.`);
+  } catch (e) {
+    if (e instanceof DrawError || (e instanceof Error && e.message.startsWith('Need at least'))) done(e.message);
+    throw e;
+  }
+}
+
+export async function remindNow() {
+  await requireAdmin();
+  const n = await sendClipReminders(await getEvent());
+  done(n ? `Reminded ${n} people.` : 'Nobody to remind (or already reminded today).');
+}
+
+export async function askStillComing() {
+  await requireAdmin();
+  const n = await sendRsvpCheck(await getEvent());
+  done(`Sent “still coming?” to ${n} people.`);
+}
+
+export async function retryClips() {
+  await requireAdmin();
+  after(() => processPending(50));
+  done('Processing clips in the background. Refresh in a minute.');
+}
+
+export async function rotateInvite() {
+  await requireAdmin();
+  const ev = await getEvent();
+  await db.update(schema.events).set({ inviteCode: randomBytes(8).toString('base64url') }).where(eq(schema.events.id, ev.id));
+  done('New invite link created. The old one no longer works for new sign-ups.');
+}
+
+export async function markAlertsSeen() {
+  await requireAdmin();
+  await db.update(schema.rsvpChanges).set({ seenByHostAt: new Date() }).where(isNull(schema.rsvpChanges.seenByHostAt));
+  done('Alerts cleared.');
+}
+
+const opt = z
+  .string()
+  .trim()
+  .transform((v) => v || null);
+const EventForm = z.object({
+  name: z.string().trim().min(1),
+  partyDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  doorsTime: opt,
+  venueName: opt,
+  address: opt,
+  mapUrl: opt,
+  addressVisibleFrom: opt,
+  dressCode: opt,
+  bring: opt,
+  budgetHuf: z.coerce.number().int().min(0),
+  signupCloseAt: z.string().min(1),
+  giftDeadline: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  hostInstagram: opt,
+});
+
+export async function saveEvent(formData: FormData) {
+  await requireAdmin();
+  const ev = await getEvent();
+  const parsed = EventForm.safeParse(Object.fromEntries(formData));
+  if (!parsed.success) done('Not saved: ' + parsed.error.issues[0].path.join('.') + ' ' + parsed.error.issues[0].message);
+  const { signupCloseAt, ...rest } = parsed.data;
+  // datetime-local has no zone: read it as the event's local time (Budapest).
+  const close = localToUtc(signupCloseAt, ev.timezone);
+  if (ev.drawnAt && close.getTime() !== ev.signupCloseAt.getTime()) done('Not saved: signups can’t move after the draw.');
+
+  await db.update(schema.events).set({ ...rest, signupCloseAt: close }).where(eq(schema.events.id, ev.id));
+
+  const times = formData.getAll('planTime').map(String);
+  const labels = formData.getAll('planLabel').map(String);
+  await db.delete(schema.eventPlanItems).where(eq(schema.eventPlanItems.eventId, ev.id));
+  const plan = labels
+    .map((label, i) => ({ eventId: ev.id, position: i + 1, time: times[i]?.trim() || null, label: label.trim() }))
+    .filter((p) => p.label);
+  if (plan.length) await db.insert(schema.eventPlanItems).values(plan.map((p, i) => ({ ...p, position: i + 1 })));
+
+  let msg = 'Event details saved.';
+  if (formData.get('notify') === 'on') msg += ` Emailed ${await sendEventChanged(await getEvent())} guests.`;
+  done(msg);
+}
+
+function localToUtc(local: string, tz: string): Date {
+  const asUtc = new Date(local + (local.length === 16 ? ':00' : '') + 'Z');
+  const inTz = new Date(asUtc.toLocaleString('en-US', { timeZone: tz }));
+  const utc = new Date(asUtc.toLocaleString('en-US', { timeZone: 'UTC' }));
+  return new Date(asUtc.getTime() - (inTz.getTime() - utc.getTime()));
+}

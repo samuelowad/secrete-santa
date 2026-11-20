@@ -1,0 +1,41 @@
+# Local stand-ins for the production services:
+#   Postgres  -> Supabase / Neon / any Postgres
+#   Moto S3   -> Cloudflare R2 (same S3 API)
+#   Mailpit   -> Resend (catches every email at http://localhost:8025)
+services:
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: santa
+      POSTGRES_PASSWORD: santa
+      POSTGRES_DB: santa
+    ports: ["5435:5432"]
+    volumes: [db:/var/lib/postgresql/data]
+
+  # MinIO no longer publishes public Docker images, so local storage uses Moto's S3 server.
+  # Same S3 API as Cloudflare R2. Note: it keeps files in memory, so clips are lost when the container restarts.
+  storage:
+    image: motoserver/moto:latest
+    ports: ["9000:5000"]
+
+  storage-init:
+    image: amazon/aws-cli:latest
+    depends_on: [storage]
+    environment:
+      AWS_ACCESS_KEY_ID: santa
+      AWS_SECRET_ACCESS_KEY: santasanta
+      AWS_DEFAULT_REGION: us-east-1
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        until aws --endpoint-url http://storage:5000 s3api list-buckets >/dev/null 2>&1; do sleep 1; done
+        aws --endpoint-url http://storage:5000 s3api create-bucket --bucket secret-santa-clips >/dev/null 2>&1 || true
+        aws --endpoint-url http://storage:5000 s3api put-bucket-cors --bucket secret-santa-clips --cors-configuration '{"CORSRules":[{"AllowedOrigins":["*"],"AllowedMethods":["PUT","GET","HEAD"],"AllowedHeaders":["*"]}]}'
+        echo "bucket ready"
+
+  mail:
+    image: axllent/mailpit
+    ports: ["1025:1025", "8025:8025"]
+
+volumes:
+  db:
