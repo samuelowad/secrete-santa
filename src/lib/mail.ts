@@ -83,10 +83,20 @@ export const templates = {
     html: layout('The draw is done', p(`You’re buying for <b>${esc(codename)}</b>. Open the site for their hints.`) + p('Film your first clip today.'), { label: 'See my target', url }),
     text: `The draw is done. You're buying for ${codename}. Open ${url} for their hints and film your first clip today.`,
   }),
-  newTarget: (url: string, codename: string): Mail => ({
+  newTarget: (url: string, codename: string, reason: 'dropout' | 'joined' = 'dropout'): Mail => ({
     subject: 'Change of plan: you have a new target',
-    html: layout('You have a new target', p('Someone had to drop out, so your gift goes to someone else now.') + p(`Your new target is <b>${esc(codename)}</b>. Sorry for the switch.`), { label: 'See their hints', url }),
-    text: `Someone dropped out, so you have a new target: ${codename}. See their hints at ${url}`,
+    html: layout(
+      'You have a new target',
+      p(reason === 'dropout' ? 'Someone had to drop out, so your gift goes to someone else now.' : 'Someone joined late, so the draw was adjusted and your gift goes to someone else now.') +
+        p(`Your new target is <b>${esc(codename)}</b>. Sorry for the switch. If you already bought something, it can still work: check their hints.`),
+      { label: 'See their hints', url },
+    ),
+    text: `${reason === 'dropout' ? 'Someone dropped out' : 'Someone joined late'}, so you have a new target: ${codename}. See their hints at ${url}`,
+  }),
+  codenameChanged: (url: string, codename: string): Mail => ({
+    subject: 'Your target has a new codename',
+    html: layout('Same person, new codename', p(`The host changed your target’s codename. They’re now <b>${esc(codename)}</b>.`) + p('Label the gift with the new name. Nothing else changes.'), { label: 'See my target', url }),
+    text: `Same person, new codename: your target is now ${codename}. Label the gift with the new name. ${url}`,
   }),
   clipReminder: (url: string, dayLabel: string): Mail => ({
     subject: 'Your clip for today is missing',

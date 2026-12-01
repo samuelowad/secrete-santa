@@ -61,20 +61,30 @@ export async function sendMagicLink(rawEmail: string, opts: { invite?: string; i
     .values({ email })
     .onConflictDoUpdate({ target: schema.users.email, set: { email } })
     .returning();
+  await issueLoginLink(user.id, email, opts.next);
+  return { ok: true };
+}
+
+/** Creates a one-time sign-in link for a user and emails it. Used by sign-in and by the host's "Resend sign-in link". */
+export async function issueLoginLink(userId: string, email: string, next = '/home') {
   const t = token();
   await db.insert(schema.loginTokens).values({
     tokenHash: hash(t),
-    userId: user.id,
+    userId,
     expiresAt: new Date(Date.now() + LINK_MINUTES * 60000),
   });
-  const url = `${env.APP_URL}/auth/confirm?token=${t}&next=${encodeURIComponent(opts.next ?? '/home')}`;
+  const url = `${env.APP_URL}/auth/confirm?token=${t}&next=${encodeURIComponent(next)}`;
   // Local testing: print the link in the terminal running `npm run dev` (never in production).
   if (process.env.NODE_ENV !== 'production') console.log(`\n[auth] Sign-in link for ${email}:\n${url}\n[mail] Preview every email: ${env.APP_URL}/admin/emails\n`);
   await sendMail(email, templates.magicLink(url)).catch((e) => {
     if (process.env.NODE_ENV === 'production') throw e;
     console.warn('[mail] could not send (fine locally, use the link above):', e.message);
   });
-  return { ok: true };
+}
+
+/** Signs a user out everywhere (e.g. after the host changes their email). */
+export async function endAllSessions(userId: string) {
+  await db.delete(schema.sessions).where(eq(schema.sessions.userId, userId));
 }
 
 function safeEqual(a: string, b: string) {

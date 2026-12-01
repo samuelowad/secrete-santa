@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState, type ReactNode } from 'react';
+import Link from 'next/link';
 import { downloadZip } from 'client-zip';
 import { Icon } from '@/components/ui';
 
@@ -47,7 +48,7 @@ export function GuestsTable({ guests, days }: { guests: Guest[]; days: string[] 
                 </th>
               ))}
               <th style={{ padding: '10px 8px' }}>
-                <span className="sr-only">Download</span>
+                <span className="sr-only">Actions</span>
               </th>
             </tr>
           </thead>
@@ -55,7 +56,9 @@ export function GuestsTable({ guests, days }: { guests: Guest[]; days: string[] 
             {guests.map((g) => (
               <tr key={g.id} style={{ borderTop: '1px solid #EEF3F7' }}>
                 <td style={{ padding: '8px 8px' }}>
-                  <b>{g.name}</b>
+                  <Link href={`/admin/guest/${g.id}`} style={{ fontWeight: 700, color: 'var(--ink)' }} title={`Edit ${g.name}`}>
+                    {g.name}
+                  </Link>
                   <br />
                   <span className="small" style={{ fontSize: 12 }}>
                     {g.email}
@@ -105,7 +108,12 @@ export function GuestsTable({ guests, days }: { guests: Guest[]; days: string[] 
                   </span>
                 </td>
                 <td style={{ padding: '6px 8px' }}>
-                  <DownloadAll participantId={g.id} label={`Download clips from ${g.name}`} compact />
+                  <span className="row" style={{ gap: 6, justifyContent: 'flex-end' }}>
+                    <Link href={`/admin/guest/${g.id}`} className="btn outline small" style={{ minHeight: 40 }}>
+                      Edit
+                    </Link>
+                    <DownloadAll participantId={g.id} label={`Download clips from ${g.name}`} compact />
+                  </span>
                 </td>
               </tr>
             ))}

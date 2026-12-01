@@ -51,11 +51,22 @@ export async function myTarget(eventId: string, giverId: string) {
 
 export type RsvpResult = { ok: true } | { ok: false; error: string };
 
-/** Records an RSVP. After the draw, switching to "no" reroutes the gift and alerts the host. */
-export async function setRsvp(ctx: Ctx, answer: 'yes' | 'no'): Promise<RsvpResult> {
+/**
+ * Records an RSVP. After the draw, switching to "no" reroutes the gift and alerts the host.
+ * The host can also call this for a guest (byHost: no alert to themselves; notify: email the affected Santa or not).
+ */
+export async function setRsvp(
+  ctx: Pick<Ctx, 'event' | 'me'>,
+  answer: 'yes' | 'no',
+  opts: { notify?: boolean; byHost?: boolean } = {},
+): Promise<RsvpResult> {
   const { event, me } = ctx;
+  const notify = opts.notify ?? true;
   if (event.drawnAt && answer === 'yes' && me.rsvp !== 'yes') {
-    return { ok: false, error: 'The draw has already happened. Message the host if you can come after all.' };
+    return {
+      ok: false,
+      error: opts.byHost ? 'The draw has already happened: use “Add to the draw” instead.' : 'The draw has already happened. Message the host if you can come after all.',
+    };
   }
   if (me.rsvp === answer && me.rsvpAt) {
     await db.update(schema.participants).set({ rsvpAt: new Date() }).where(eq(schema.participants.id, me.id));
@@ -63,7 +74,13 @@ export async function setRsvp(ctx: Ctx, answer: 'yes' | 'no'): Promise<RsvpResul
   }
 
   await db.update(schema.participants).set({ rsvp: answer, rsvpAt: new Date() }).where(eq(schema.participants.id, me.id));
-  await db.insert(schema.rsvpChanges).values({ participantId: me.id, status: answer, afterDraw: !!event.drawnAt });
+  await db.insert(schema.rsvpChanges).values({
+    participantId: me.id,
+    status: answer,
+    afterDraw: !!event.drawnAt,
+    note: opts.byHost ? 'changed by host' : null,
+    seenByHostAt: opts.byHost ? new Date() : null,
+  });
 
   if (answer === 'no' && event.drawnAt) {
     const result = await rerouteDropout(event.id, me.id);
@@ -73,9 +90,9 @@ export async function setRsvp(ctx: Ctx, answer: 'yes' | 'no'): Promise<RsvpResul
         .from(schema.participants)
         .innerJoin(schema.users, eq(schema.users.id, schema.participants.userId))
         .where(eq(schema.participants.id, result.santaId));
-      if (santa) await sendMail(santa.email, templates.newTarget(`${env.APP_URL}/target`, result.targetCodename)).catch(console.error);
+      if (santa && notify) await sendMail(santa.email, templates.newTarget(`${env.APP_URL}/target`, result.targetCodename)).catch(console.error);
     }
-    await sendMany(
+    if (!opts.byHost) await sendMany(
       [...adminEmails].map((to) => ({ to, mail: templates.hostDropout(`${env.APP_URL}/admin`, me.name, !!result) })),
     );
   }

@@ -15,6 +15,13 @@
       "when": 1794519367816,
       "tag": "0001_invites_and_rate_limits",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1796144234249,
+      "tag": "0002_admin_actions",
+      "breakpoints": true
     }
   ]
 }

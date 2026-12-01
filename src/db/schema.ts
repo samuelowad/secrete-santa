@@ -180,6 +180,20 @@ export const clips = pgTable(
   (t) => [unique('clips_one_per_day').on(t.participantId, t.day), index('clips_status').on(t.status)],
 );
 
+// Everything the host changes by hand, so mistakes can be traced. Written in plain words, never who-buys-for-whom.
+export const adminActions = pgTable(
+  'admin_actions',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    eventId: uuid('event_id').notNull().references(() => events.id, { onDelete: 'cascade' }),
+    participantId: uuid('participant_id').references(() => participants.id, { onDelete: 'set null' }),
+    action: text('action').notNull(),
+    details: text('details').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index('admin_actions_event').on(t.eventId, t.createdAt)],
+);
+
 // Recent sign-in link requests, for rate limiting.
 export const authRequests = pgTable(
   'auth_requests',

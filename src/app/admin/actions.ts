@@ -12,6 +12,7 @@ import { getEvent, redrawLockAt } from '@/lib/event';
 import { DrawError, runDraw } from '@/lib/draw';
 import { notifyDrawn, sendClipReminders, sendEventChanged, sendRsvpCheck } from '@/lib/jobs';
 import { processPending } from '@/lib/video';
+import { OpError, log, reshuffleOrder, resetTheDraw } from '@/lib/admin-ops';
 import { now } from '@/lib/time';
 
 function done(msg: string): never {
@@ -25,6 +26,7 @@ export async function drawNow() {
   try {
     const ids = await runDraw(ev.id);
     const sent = await notifyDrawn(ev.id);
+    await log(ev, null, 'draw', `Ran the draw (${ids.length} people, ${sent} emails)`);
     done(`Draw done: ${ids.length} people, ${sent} emails sent.`);
   } catch (e) {
     if (e instanceof DrawError || (e instanceof Error && e.message.startsWith('Need at least'))) done(e.message);
@@ -39,6 +41,7 @@ export async function redraw() {
   try {
     const ids = await runDraw(ev.id, { redraw: true });
     const sent = await notifyDrawn(ev.id);
+    await log(ev, null, 'redraw', `Re-drew (${ids.length} people, ${sent} emails)`);
     done(`Re-drawn: ${ids.length} people, ${sent} emails sent. No more re-draws left.`);
   } catch (e) {
     if (e instanceof DrawError || (e instanceof Error && e.message.startsWith('Need at least'))) done(e.message);
@@ -48,13 +51,17 @@ export async function redraw() {
 
 export async function remindNow() {
   await requireAdmin();
-  const n = await sendClipReminders(await getEvent());
+  const ev = await getEvent();
+  const n = await sendClipReminders(ev);
+  await log(ev, null, 'remind', `Sent clip reminders to ${n} people`);
   done(n ? `Reminded ${n} people.` : 'Nobody to remind (or already reminded today).');
 }
 
 export async function askStillComing() {
   await requireAdmin();
-  const n = await sendRsvpCheck(await getEvent());
+  const ev = await getEvent();
+  const n = await sendRsvpCheck(ev);
+  await log(ev, null, 'rsvp-check', `Sent “still coming?” to ${n} people`);
   done(`Sent “still coming?” to ${n} people.`);
 }
 
@@ -68,6 +75,7 @@ export async function rotateInvite() {
   await requireAdmin();
   const ev = await getEvent();
   await db.update(schema.events).set({ inviteCode: randomBytes(8).toString('base64url') }).where(eq(schema.events.id, ev.id));
+  await log(ev, null, 'invite', 'Made a new invite link (old one stopped working)');
   done('New invite link created. The old one no longer works for new sign-ups.');
 }
 
@@ -117,6 +125,7 @@ export async function saveEvent(formData: FormData) {
     .filter((p) => p.label);
   if (plan.length) await db.insert(schema.eventPlanItems).values(plan.map((p, i) => ({ ...p, position: i + 1 })));
 
+  await log(ev, null, 'event', 'Saved event details' + (formData.get('notify') === 'on' ? ' and emailed guests' : ''));
   let msg = 'Event details saved.';
   if (formData.get('notify') === 'on') msg += ` Emailed ${await sendEventChanged(await getEvent())} guests.`;
   done(msg);
@@ -127,4 +136,26 @@ function localToUtc(local: string, tz: string): Date {
   const inTz = new Date(asUtc.toLocaleString('en-US', { timeZone: tz }));
   const utc = new Date(asUtc.toLocaleString('en-US', { timeZone: 'UTC' }));
   return new Date(asUtc.getTime() - (inTz.getTime() - utc.getTime()));
+}
+
+export async function resetDrawAction(formData: FormData) {
+  await requireAdmin();
+  const ev = await getEvent();
+  try {
+    done(await resetTheDraw(ev, formData.get('confirm')));
+  } catch (e) {
+    if (e instanceof OpError) done(e.message);
+    throw e;
+  }
+}
+
+export async function reshuffleAction() {
+  await requireAdmin();
+  const ev = await getEvent();
+  try {
+    done(await reshuffleOrder(ev));
+  } catch (e) {
+    if (e instanceof OpError) done(e.message);
+    throw e;
+  }
 }

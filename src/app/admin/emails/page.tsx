@@ -8,6 +8,7 @@ const LABELS: Record<keyof typeof SAMPLES, string> = {
   magicLink: 'Sign-in link',
   targetReady: 'Your target is ready',
   newTarget: 'You have a new target',
+  codenameChanged: 'Your target’s codename changed',
   clipReminder: 'Clip reminder (19:00)',
   rsvpCheck: 'Still coming?',
   eventChanged: 'Party details updated',

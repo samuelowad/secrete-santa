@@ -1,6 +1,6 @@
 import { and, eq, gt, inArray, sql } from 'drizzle-orm';
 import { db, schema } from '@/db';
-import { pickCodenames, shuffle } from './codenames';
+import { pickCodenames, pickOneCodename, shuffle } from './codenames';
 
 export type DrawPlan = {
   /** giver -> receiver, forming one single loop through everyone */
@@ -22,12 +22,17 @@ export function planDraw(ids: string[], rand: () => number = Math.random): DrawP
   const pairs = loop.map((g, i) => [g, loop[(i + 1) % loop.length]] as [string, string]);
   const gives = new Map(pairs);
 
-  let order = shuffle([...ids], rand);
-  for (let attempt = 0; attempt < 200 && hasLeakyNeighbour(order, gives); attempt++) order = shuffle([...ids], rand);
-  return { pairs, order };
+  return { pairs, order: revealOrderFor(ids, gives, rand) };
 }
 
-function hasLeakyNeighbour(order: string[], gives: Map<string, string>) {
+/** A running order where the Santa shown as "up next" is never the receiver of the gift being opened. */
+export function revealOrderFor(ids: string[], gives: Map<string, string>, rand: () => number = Math.random): string[] {
+  let order = shuffle([...ids], rand);
+  for (let attempt = 0; attempt < 500 && hasLeakyNeighbour(order, gives); attempt++) order = shuffle([...ids], rand);
+  return order;
+}
+
+export function hasLeakyNeighbour(order: string[], gives: Map<string, string>) {
   return order.some((id, i) => i < order.length - 1 && gives.get(id) === order[i + 1]);
 }
 
@@ -112,6 +117,19 @@ export async function rerouteDropout(eventId: string, dropoutId: string) {
         .where(and(eq(schema.revealOrder.eventId, eventId), sql`${schema.revealOrder.position} < 0`));
     }
 
+    // Closing the gap can put A right before B on the running order, which would hint at the pair on the night.
+    // The order isn't shown to guests until party night, so if that happens, draw a fresh safe order.
+    const pairsNow = await tx.select().from(schema.assignments).where(eq(schema.assignments.eventId, eventId));
+    const gives = new Map(pairsNow.map((p) => [p.giverId, p.receiverId]));
+    const orderNow = (await tx.select().from(schema.revealOrder).where(eq(schema.revealOrder.eventId, eventId)))
+      .sort((a, b) => a.position - b.position)
+      .map((r) => r.participantId);
+    if (orderNow.length >= 4 && hasLeakyNeighbour(orderNow, gives)) {
+      const fresh = revealOrderFor(orderNow, gives);
+      await tx.delete(schema.revealOrder).where(eq(schema.revealOrder.eventId, eventId));
+      await tx.insert(schema.revealOrder).values(fresh.map((participantId, i) => ({ eventId, participantId, position: i + 1 })));
+    }
+
     if (santaId === targetId) return { santaId, targetCodename: null as string | null };
     const [target] = await tx
       .select({ codename: schema.participants.codename })
@@ -156,4 +174,109 @@ export async function revealScript(eventId: string) {
       codename: byId.get(r.receiverId!)?.codename ?? '',
       receiver: byId.get(r.receiverId!)?.name ?? '',
     }));
+}
+
+/** Wipes the draw: who-buys-for-whom, codenames and the running order. The event goes back to "not drawn". */
+export async function resetDraw(eventId: string) {
+  return db.transaction(async (tx) => {
+    await tx.select({ id: schema.events.id }).from(schema.events).where(eq(schema.events.id, eventId)).for('update');
+    const gone = await tx.delete(schema.assignments).where(eq(schema.assignments.eventId, eventId)).returning();
+    await tx.delete(schema.revealOrder).where(eq(schema.revealOrder.eventId, eventId));
+    await tx.update(schema.participants).set({ codename: null }).where(eq(schema.participants.eventId, eventId));
+    await tx.update(schema.events).set({ drawnAt: null, redrawCount: 0 }).where(eq(schema.events.id, eventId));
+    return gone.length;
+  });
+}
+
+/** New running order for the party. Nobody's target changes. */
+export async function reshuffleRunningOrder(eventId: string) {
+  return db.transaction(async (tx) => {
+    await tx.select({ id: schema.events.id }).from(schema.events).where(eq(schema.events.id, eventId)).for('update');
+    const pairs = await tx.select().from(schema.assignments).where(eq(schema.assignments.eventId, eventId));
+    if (!pairs.length) throw new DrawError('There’s no draw yet.');
+    const gives = new Map(pairs.map((p) => [p.giverId, p.receiverId]));
+    const order = revealOrderFor([...gives.keys()], gives);
+    await tx.delete(schema.revealOrder).where(eq(schema.revealOrder.eventId, eventId));
+    await tx.insert(schema.revealOrder).values(order.map((participantId, i) => ({ eventId, participantId, position: i + 1 })));
+    return order.length;
+  });
+}
+
+/**
+ * Slots someone into an existing draw. Picks a Santa A (who buys for B) and makes it  A -> X -> B:
+ * only A gets a new target. X gets a fresh codename and a place in the running order that doesn't
+ * sit them right after A or right before B (either would hint at the pairs on party night).
+ */
+export async function addLateJoiner(eventId: string, joinerId: string, rand: () => number = Math.random) {
+  return db.transaction(async (tx) => {
+    const [ev] = await tx.select().from(schema.events).where(eq(schema.events.id, eventId)).for('update');
+    if (!ev?.drawnAt) throw new DrawError('There’s no draw yet: they’ll be included when it runs.');
+    const pairs = await tx.select().from(schema.assignments).where(eq(schema.assignments.eventId, eventId));
+    if (pairs.length < 2) throw new DrawError('The draw is too small to add someone. Reset it and draw again.');
+    if (pairs.some((p) => p.giverId === joinerId || p.receiverId === joinerId)) throw new DrawError('They’re already in the draw.');
+
+    const gives = new Map(pairs.map((p) => [p.giverId, p.receiverId]));
+    const current = (await tx.select().from(schema.revealOrder).where(eq(schema.revealOrder.eventId, eventId)))
+      .sort((a, b) => a.position - b.position)
+      .map((r) => r.participantId);
+    const order = current.length === pairs.length ? current : revealOrderFor([...gives.keys()], gives, rand);
+
+    let chosen: { santa: string; target: string; order: string[] } | null = null;
+    for (let attempt = 0; attempt < 500 && !chosen; attempt++) {
+      const pair = pairs[Math.floor(rand() * pairs.length)];
+      const at = Math.floor(rand() * (order.length + 1));
+      const next = [...order.slice(0, at), joinerId, ...order.slice(at)];
+      const trial = new Map(gives);
+      trial.set(pair.giverId, joinerId);
+      trial.set(joinerId, pair.receiverId);
+      if (!hasLeakyNeighbour(next, trial)) chosen = { santa: pair.giverId, target: pair.receiverId, order: next };
+    }
+    if (!chosen) {
+      // Very small groups: keep the pairs change, re-shuffle the whole order safely.
+      const pair = pairs[Math.floor(rand() * pairs.length)];
+      const trial = new Map(gives);
+      trial.set(pair.giverId, joinerId);
+      trial.set(joinerId, pair.receiverId);
+      chosen = { santa: pair.giverId, target: pair.receiverId, order: revealOrderFor([...trial.keys()], trial, rand) };
+    }
+
+    const people = await tx
+      .select({ id: schema.participants.id, codename: schema.participants.codename })
+      .from(schema.participants)
+      .where(eq(schema.participants.eventId, eventId));
+    const joinerCodename = pickOneCodename(people.filter((p) => p.id !== joinerId).map((p) => p.codename), rand);
+    await tx.update(schema.participants).set({ codename: joinerCodename }).where(eq(schema.participants.id, joinerId));
+
+    await tx
+      .update(schema.assignments)
+      .set({ receiverId: joinerId })
+      .where(and(eq(schema.assignments.eventId, eventId), eq(schema.assignments.giverId, chosen.santa)));
+    await tx.insert(schema.assignments).values({ eventId, giverId: joinerId, receiverId: chosen.target });
+
+    await tx.delete(schema.revealOrder).where(eq(schema.revealOrder.eventId, eventId));
+    await tx.insert(schema.revealOrder).values(chosen.order.map((participantId, i) => ({ eventId, participantId, position: i + 1 })));
+
+    const targetCodename = people.find((p) => p.id === chosen!.target)?.codename ?? '';
+    return { santaId: chosen.santa, joinerCodename, joinerTargetCodename: targetCodename };
+  });
+}
+
+/** Gives someone a fresh codename (e.g. theirs leaked). Returns their Santa's id so they can be told. */
+export async function renameCodename(eventId: string, participantId: string) {
+  return db.transaction(async (tx) => {
+    const people = await tx
+      .select({ id: schema.participants.id, codename: schema.participants.codename })
+      .from(schema.participants)
+      .where(eq(schema.participants.eventId, eventId))
+      .for('update');
+    const me = people.find((p) => p.id === participantId);
+    if (!me?.codename) throw new DrawError('They don’t have a codename yet (the draw hasn’t included them).');
+    const codename = pickOneCodename(people.map((p) => p.codename)); // also avoids their old words
+    await tx.update(schema.participants).set({ codename }).where(eq(schema.participants.id, participantId));
+    const [santa] = await tx
+      .select({ id: schema.assignments.giverId })
+      .from(schema.assignments)
+      .where(and(eq(schema.assignments.eventId, eventId), eq(schema.assignments.receiverId, participantId)));
+    return { codename, santaId: santa?.id ?? null };
+  });
 }

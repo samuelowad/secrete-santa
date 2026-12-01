@@ -28,3 +28,12 @@ export function shuffle<T>(arr: T[], rand: () => number = Math.random): T[] {
   }
   return arr;
 }
+
+/** One new codename that shares no word with any codename already in use. */
+export function pickOneCodename(inUse: (string | null)[], rand: () => number = Math.random): string {
+  const usedWords = new Set(inUse.filter(Boolean).flatMap((n) => n!.split(' ')));
+  const adj = shuffle(ADJECTIVES.filter((a) => !usedWords.has(a)), rand);
+  const ani = shuffle(ANIMALS.filter((a) => !usedWords.has(a)), rand);
+  if (!adj.length || !ani.length) throw new Error('Ran out of codenames.');
+  return `${adj[0]} ${ani[0]}`;
+}

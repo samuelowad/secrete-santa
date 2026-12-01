@@ -4,7 +4,9 @@ import { db, schema } from '@/db';
 import { requireAdmin } from '@/lib/auth';
 import { clipDays, getEvent, getPlan, redrawLockAt, today } from '@/lib/event';
 import { now, shortDateTime, shortDay } from '@/lib/time';
-import { askStillComing, drawNow, markAlertsSeen, redraw, remindNow, retryClips, rotateInvite, saveEvent } from './actions';
+import { askStillComing, drawNow, markAlertsSeen, redraw, remindNow, reshuffleAction, resetDrawAction, retryClips, rotateInvite, saveEvent } from './actions';
+import { ConfirmSubmit } from '@/components/ConfirmSubmit';
+import { activity } from '@/lib/admin-ops';
 import { env } from '@/lib/env';
 import { GuestsTable, DownloadAll, CopyButton, DayDownload, AdminTabs } from './client';
 import { Icon } from '@/components/ui';
@@ -59,6 +61,7 @@ export default async function Admin({ searchParams }: { searchParams: Promise<{ 
   const coming = people.filter((p) => p.rsvp === 'yes').length;
   const clipsToday = clipRows.filter((c) => c.day === t).length;
   const failed = clipRows.filter((c) => c.status === 'failed' || c.status === 'uploaded').length;
+  const log = await activity(ev);
   const inviteUrl = `${env.APP_URL}/?invite=${ev.inviteCode}`;
   const canRedraw = !!ev.drawnAt && ev.redrawCount < 1 && now() < redrawLockAt(ev);
 
@@ -160,6 +163,40 @@ export default async function Admin({ searchParams }: { searchParams: Promise<{ 
           <SubmitButton className="btn outline small block" pending="Sending…">Ask everyone: still coming?</SubmitButton>
         </form>
       </div>
+      <div className="card stack" style={{ gap: 12, border: '1.5px solid #F7C9CF' }}>
+        <span className="kicker" style={{ color: 'var(--red-ink)' }}>Fix the draw</span>
+        <span className="small">To fix one person (add a late joiner, someone dropping out, a leaked codename), open them from the Guests tab.</span>
+        <form action={reshuffleAction}>
+          <ConfirmSubmit disabled={!ev.drawnAt} confirm={<>New running order for the party. Nobody’s target changes and nobody is emailed.</>} pending="Reshuffling…">
+            Reshuffle the running order
+          </ConfirmSubmit>
+        </form>
+        <form action={resetDrawAction} className="stack" style={{ gap: 8, borderTop: '1px solid #EEF3F7', paddingTop: 10 }}>
+          <span style={{ fontSize: 13, lineHeight: 1.5 }}>
+            <b>Reset the draw</b> clears who-buys-for-whom, every codename and the running order. Nobody is emailed. If people have already seen their targets, the secret is spoiled for them.
+          </span>
+          <div className="row" style={{ gap: 8 }}>
+            <label className="sr-only" htmlFor="confirm-reset">Type RESET to confirm</label>
+            <input id="confirm-reset" name="confirm" placeholder="Type RESET" required pattern="[Rr][Ee][Ss][Ee][Tt]" autoComplete="off" disabled={!ev.drawnAt} className="input" style={{ height: 44, fontSize: 14, borderRadius: 14, flex: 1, minWidth: 0 }} />
+            <SubmitButton className="btn small" disabled={!ev.drawnAt} pending="Resetting…">Reset</SubmitButton>
+          </div>
+        </form>
+      </div>
+    </div>
+  );
+
+  const activityPanel = (
+    <div className="card" style={{ padding: '6px 18px' }}>
+      {log.length === 0 ? (
+        <p className="small" style={{ padding: '12px 0' }}>Nothing yet. Every change you make in the console shows up here.</p>
+      ) : (
+        log.map((a) => (
+          <div key={a.id} className="row" style={{ gap: 14, padding: '10px 0', borderBottom: '1px solid #EEF3F7', alignItems: 'baseline' }}>
+            <span className="small" style={{ flex: 'none', width: 140 }}>{shortDateTime(a.createdAt, ev.timezone)}</span>
+            <span style={{ fontSize: 14 }}>{a.details}</span>
+          </div>
+        ))
+      )}
     </div>
   );
 
@@ -235,9 +272,6 @@ export default async function Admin({ searchParams }: { searchParams: Promise<{ 
           </div>
           <div className="row" style={{ flexWrap: 'wrap', gap: 8 }}>
             <Link href="/admin/emails" className="btn small outline">
-              Emails
-            </Link>
-            <Link href="/admin/emails" className="btn small outline">
               Email previews
             </Link>
             <Link href="/admin/queue" className="btn small" style={{ background: 'var(--pine)', animation: 'none', boxShadow: 'none' }}>
@@ -293,6 +327,7 @@ export default async function Admin({ searchParams }: { searchParams: Promise<{ 
             { id: 'clips', label: failed ? `Clips · ${failed} pending` : 'Clips', content: clipsPanel },
             { id: 'draw', label: 'Draw & invites', content: drawPanel },
             { id: 'event', label: 'Event details', content: eventPanel },
+            { id: 'activity', label: 'Activity', content: activityPanel },
           ]}
         />
 
