@@ -234,6 +234,12 @@ export default async function Admin({ searchParams }: { searchParams: Promise<{ 
             <span className="pill" style={{ background: ev.drawnAt ? 'var(--green-soft)' : 'var(--gold-soft)', color: ev.drawnAt ? 'var(--green-ink)' : 'var(--gold-ink)' }}>{status}</span>
           </div>
           <div className="row" style={{ flexWrap: 'wrap', gap: 8 }}>
+            <Link href="/admin/emails" className="btn small outline">
+              Emails
+            </Link>
+            <Link href="/admin/emails" className="btn small outline">
+              Email previews
+            </Link>
             <Link href="/admin/queue" className="btn small" style={{ background: 'var(--pine)', animation: 'none', boxShadow: 'none' }}>
               Running order
             </Link>

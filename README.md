@@ -21,7 +21,7 @@ npm run db:seed               # creates the event (edit it later in the host con
 npm run dev
 ```
 
-- App: http://localhost:3000
+- App: http://localhost:3001
 - Emails (sign-in links, reminders): http://localhost:8025
 - Local S3 (Moto) dashboard: http://localhost:9000/moto-api/ (files live in memory: restarting the container wipes clips, and `docker compose up -d` recreates the bucket)
 
@@ -113,7 +113,7 @@ If a compression run gets cut off, the clip stays `uploaded`/`failed`. Use **Ret
 All need `Authorization: Bearer $CRON_SECRET`. Vercel Cron sends it automatically when `CRON_SECRET` is set in the project. Locally:
 
 ```bash
-curl -H "Authorization: Bearer $CRON_SECRET" localhost:3000/api/cron/draw
+curl -H "Authorization: Bearer $CRON_SECRET" localhost:3001/api/cron/draw
 ```
 
 The schedules are in UTC; Budapest is UTC+1 in December.

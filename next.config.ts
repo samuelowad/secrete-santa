@@ -50,6 +50,14 @@ const config: NextConfig = {
   async headers() {
     return [
       { source: '/:path*', headers: securityHeaders },
+      // The host's email previews are shown in an iframe on /admin/emails (same site only).
+      {
+        source: '/api/admin/email-preview',
+        headers: [
+          { key: 'X-Frame-Options', value: 'SAMEORIGIN' },
+          { key: 'Content-Security-Policy', value: csp.replace("frame-ancestors 'none'", "frame-ancestors 'self'").replace("img-src 'self'", "img-src 'self' https:") },
+        ],
+      },
       // Sign-in tokens live in these URLs: never send them as a referrer.
       { source: '/auth/:path*', headers: [{ key: 'Referrer-Policy', value: 'no-referrer' }] },
     ];

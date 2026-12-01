@@ -7,7 +7,8 @@ export type Mail = { subject: string; html: string; text: string };
 let smtp: Transporter | null = null;
 let resend: Resend | null = null;
 
-export async function sendMail(to: string, mail: Mail) {
+export async function sendMail(to: string, original: Mail) {
+  const mail = { ...original, text: original.text + TEXT_FOOTER };
   if (env.MAIL_DRIVER === 'console') {
     console.log(`\n[mail] to=${to}\nsubject: ${mail.subject}\n${mail.text}\n`);
     return;
@@ -39,6 +40,9 @@ export async function sendMany(items: { to: string; mail: Mail }[]) {
 
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
 
+const PETEZY_URL = 'https://getpetezy.com/?utm_source=secret-santa&utm_medium=email';
+const TEXT_FOOTER = '\n\n--\nPowered by Petezy · https://getpetezy.com';
+
 function layout(title: string, body: string, cta?: { label: string; url: string }) {
   const button = cta
     ? `<p style="margin:28px 0"><a href="${cta.url}" style="background:#D7263D;color:#fff;text-decoration:none;font-weight:600;padding:14px 26px;border-radius:999px;display:inline-block">${esc(cta.label)}</a></p>`
@@ -52,6 +56,17 @@ function layout(title: string, body: string, cta?: { label: string; url: string 
       ${button}
       <p style="font-size:12px;color:#4E5D6C;margin-top:24px">Keep it secret. Don’t forward this email.</p>
     </div>
+    <table role="presentation" align="center" cellpadding="0" cellspacing="0" style="margin:22px auto 0">
+      <tr>
+        <td style="font-size:12px;color:#4E5D6C;padding-right:10px;vertical-align:middle">Powered by</td>
+        <td style="vertical-align:middle">
+          <a href="${PETEZY_URL}" style="text-decoration:none">
+            <img src="${env.APP_URL}/petezy-lockup.png" width="106" height="28" alt="Petezy" style="display:block;border:0;height:28px;width:106px">
+          </a>
+        </td>
+      </tr>
+    </table>
+    <p style="text-align:center;font-size:12px;margin:8px 0 0"><a href="${PETEZY_URL}" style="color:#4E5D6C;text-decoration:underline">getpetezy.com</a></p>
   </div></body></html>`;
 }
 

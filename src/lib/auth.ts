@@ -69,7 +69,7 @@ export async function sendMagicLink(rawEmail: string, opts: { invite?: string; i
   });
   const url = `${env.APP_URL}/auth/confirm?token=${t}&next=${encodeURIComponent(opts.next ?? '/home')}`;
   // Local testing: print the link in the terminal running `npm run dev` (never in production).
-  if (process.env.NODE_ENV !== 'production') console.log(`\n[auth] Sign-in link for ${email}:\n${url}\n`);
+  if (process.env.NODE_ENV !== 'production') console.log(`\n[auth] Sign-in link for ${email}:\n${url}\n[mail] Preview every email: ${env.APP_URL}/admin/emails\n`);
   await sendMail(email, templates.magicLink(url)).catch((e) => {
     if (process.env.NODE_ENV === 'production') throw e;
     console.warn('[mail] could not send (fine locally, use the link above):', e.message);

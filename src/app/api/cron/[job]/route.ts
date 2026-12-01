@@ -8,7 +8,7 @@ export const dynamic = 'force-dynamic';
 export const maxDuration = 300;
 
 /**
- * Scheduled jobs (see vercel.json). Locally: curl -H "Authorization: Bearer $CRON_SECRET" localhost:3000/api/cron/draw
+ * Scheduled jobs (see vercel.json). Locally: curl -H "Authorization: Bearer $CRON_SECRET" localhost:3001/api/cron/draw
  *   draw       daily just after signups close: runs the draw if it's due
  *   reminders  daily at 19:00 Budapest: emails anyone missing today's clip
  *   clips      safety net: compresses anything that didn't get processed
