@@ -5,7 +5,7 @@ import type { Event } from '@/db/schema';
 import { env } from './env';
 import { clipDays, today } from './event';
 import { runDraw } from './draw';
-import { sendMany, templates, type ClipDay, type EventChange } from './mail';
+import { sendMany, sendManyReport, templates, type ClipDay, type EventChange } from './mail';
 import { now, shortDay } from './time';
 
 /** Emails every giver their target's codename. */
@@ -21,15 +21,22 @@ export async function notifyDrawn(eventId: string) {
   const codes = new Map(
     (await db.select({ id: receiver.id, codename: receiver.codename }).from(receiver).where(eq(receiver.eventId, eventId))).map((r) => [r.id, r.codename]),
   );
-  return sendMany(rows.map((r) => ({ to: r.email, mail: templates.targetReady(`${env.APP_URL}/target`, codes.get(r.receiverId) ?? '', { name: r.name, ev }) })));
+  return sendManyReport(rows.map((r) => ({ to: r.email, mail: templates.targetReady(`${env.APP_URL}/target`, codes.get(r.receiverId) ?? '', { name: r.name, ev }) })));
 }
 
 /** Runs the draw once signups have closed (called by the daily cron and safe to call any time). */
 export async function drawIfDue(ev: Event) {
   if (ev.drawnAt || now() < ev.signupCloseAt) return { drawn: false as const, reason: ev.drawnAt ? 'already drawn' : 'signups still open' };
   const ids = await runDraw(ev.id);
-  await notifyDrawn(ev.id);
-  return { drawn: true as const, count: ids.length };
+  const mail = await notifyDrawn(ev.id);
+  // Show it in the host console's Activity tab, so a failed send isn't silent.
+  await db.insert(schema.adminActions).values({
+    eventId: ev.id,
+    participantId: null,
+    action: 'draw',
+    details: `Draw ran automatically (${ids.length} people, ${mail.sent} emails sent${mail.failed ? `, ${mail.failed} failed: ${mail.errors.join(' | ')}` : ''})`,
+  });
+  return { drawn: true as const, count: ids.length, mail };
 }
 
 /** 19:00 nudge: everyone in the draw without a clip for today, once per day. */

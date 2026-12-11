@@ -26,18 +26,40 @@ export async function sendMail(to: string, original: Mail) {
   await smtp.sendMail({ from: env.MAIL_FROM, to, subject: mail.subject, html: mail.html, text: mail.text });
 }
 
-/** Sends to many people without one failure stopping the rest. Returns how many went out. */
-export async function sendMany(items: { to: string; mail: Mail }[]) {
-  let ok = 0;
-  for (const { to, mail } of items) {
+export type SendReport = { sent: number; failed: number; errors: string[] };
+
+/** Sends to many people without one failure stopping the rest, and says what went wrong. */
+export async function sendManyReport(items: { to: string; mail: Mail }[]): Promise<SendReport> {
+  const report: SendReport = { sent: 0, failed: 0, errors: [] };
+  for (const [i, { to, mail }] of items.entries()) {
+    // Resend allows about 2 requests a second; sending 18 back to back gets most of them rejected.
+    if (i && env.MAIL_DRIVER === 'resend') await new Promise((r) => setTimeout(r, 600));
     try {
       await sendMail(to, mail);
-      ok++;
+      report.sent++;
     } catch (e) {
+      report.failed++;
+      const msg = e instanceof Error ? e.message : String(e);
+      if (!report.errors.includes(msg) && report.errors.length < 3) report.errors.push(msg);
       console.error(`[mail] failed for ${to}`, e);
     }
   }
-  return ok;
+  return report;
+}
+
+/** Same, returning just how many went out. */
+export async function sendMany(items: { to: string; mail: Mail }[]) {
+  return (await sendManyReport(items)).sent;
+}
+
+/** Why emails can't go out in production, before trying (shown in the host console). */
+export function mailProblem(): string | null {
+  if (env.MAIL_DRIVER === 'console') return 'MAIL_DRIVER is "console": emails are only printed in the server log, never sent.';
+  if (process.env.NODE_ENV === 'production' && env.MAIL_DRIVER === 'smtp' && !env.SMTP_URL)
+    return 'MAIL_DRIVER is "smtp" with no SMTP_URL, so nothing can be sent. Set MAIL_DRIVER=resend and RESEND_API_KEY in Vercel.';
+  if (env.MAIL_DRIVER === 'resend' && !env.RESEND_API_KEY) return 'MAIL_DRIVER is "resend" but RESEND_API_KEY is missing.';
+  if (/@example\.com/i.test(env.MAIL_FROM)) return 'MAIL_FROM is still the example address. Set it to your verified Resend sender, e.g. Secret Santa <santa@getpetezy.com>.';
+  return null;
 }
 
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);

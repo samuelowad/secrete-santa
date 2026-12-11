@@ -4,7 +4,8 @@ import { db, schema } from '@/db';
 import { requireAdmin } from '@/lib/auth';
 import { clipDays, getEvent, getPlan, redrawLockAt, today } from '@/lib/event';
 import { now, shortDateTime, shortDay } from '@/lib/time';
-import { askStillComing, drawNow, markAlertsSeen, redraw, remindNow, reshuffleAction, resetDrawAction, retryClips, rotateInvite, saveEvent } from './actions';
+import { askStillComing, drawNow, markAlertsSeen, redraw, remindNow, resendDrawEmails, reshuffleAction, resetDrawAction, retryClips, rotateInvite, saveEvent, sendTestEmail } from './actions';
+import { mailProblem } from '@/lib/mail';
 import { ConfirmSubmit } from '@/components/ConfirmSubmit';
 import { activity } from '@/lib/admin-ops';
 import { env } from '@/lib/env';
@@ -63,6 +64,7 @@ export default async function Admin({ searchParams }: { searchParams: Promise<{ 
   const failed = clipRows.filter((c) => c.status === 'failed' || c.status === 'uploaded').length;
   const log = await activity(ev);
   const inviteUrl = `${env.APP_URL}/?invite=${ev.inviteCode}`;
+  const mailIssue = mailProblem();
   const canRedraw = !!ev.drawnAt && ev.redrawCount < 1 && now() < redrawLockAt(ev);
 
   const guests = people.map((p) => ({
@@ -152,6 +154,24 @@ export default async function Admin({ searchParams }: { searchParams: Promise<{ 
             </SubmitButton>
           </form>
         </div>
+        {mailIssue && (
+          <span role="alert" style={{ fontSize: 13, lineHeight: 1.5, background: 'var(--red-soft)', color: 'var(--red-ink)', borderRadius: 14, padding: '10px 12px' }}>
+            <b>Emails can’t go out:</b> {mailIssue}
+          </span>
+        )}
+        <form action={sendTestEmail}>
+          <SubmitButton className="btn outline small block" pending="Sending…">Send me a test email</SubmitButton>
+        </form>
+        <form action={resendDrawEmails}>
+          <ConfirmSubmit
+            disabled={!ev.drawnAt}
+            className="btn gold small block"
+            confirm={<>Emails all {inDraw.size} Santas their target’s codename again. Same targets and codenames: nothing in the draw changes.</>}
+            pending="Sending…"
+          >
+            Email everyone their target
+          </ConfirmSubmit>
+        </form>
       </div>
       <div className="card stack" style={{ gap: 12 }}>
         <span className="kicker">Messages</span>

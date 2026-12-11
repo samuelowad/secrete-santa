@@ -14,6 +14,32 @@ import { eventChanges, notifyDrawn, sendClipReminders, sendEventChanged, sendRsv
 import { processPending } from '@/lib/video';
 import { OpError, log, reshuffleOrder, resetTheDraw } from '@/lib/admin-ops';
 import { now } from '@/lib/time';
+import { sendMail, type SendReport } from '@/lib/mail';
+import { SAMPLES } from '@/lib/email-samples';
+
+const mailFailures = (r: SendReport) => (r.failed ? ` ${r.failed} failed: ${r.errors.join(' | ')}` : '');
+
+/** Emails every Santa their target's codename again. Same targets, same codenames; nothing in the draw changes. */
+export async function resendDrawEmails() {
+  const user = await requireAdmin();
+  const ev = await getEvent();
+  if (!ev.drawnAt) done('There’s no draw yet, so there’s nothing to send.');
+  const r = await notifyDrawn(ev.id);
+  await log(ev, null, 'draw-mail', `Re-sent the target emails (${r.sent} sent${r.failed ? `, ${r.failed} failed` : ''}) by ${user.email}`);
+  done(r.sent ? `Target emails sent to ${r.sent} Santas.${mailFailures(r)}` : `No target emails went out.${mailFailures(r)}`);
+}
+
+/** Sends the host a sample "draw is done" email, to check mail works before emailing everyone. */
+export async function sendTestEmail() {
+  const user = await requireAdmin();
+  let error: string | null = null;
+  try {
+    await sendMail(user.email, SAMPLES.targetReady());
+  } catch (e) {
+    error = e instanceof Error ? e.message : String(e);
+  }
+  done(error ? `Test email failed: ${error}` : `Test email sent to ${user.email}. Check your inbox (and spam).`);
+}
 
 function done(msg: string): never {
   revalidatePath('/admin');
@@ -25,9 +51,9 @@ export async function drawNow() {
   const ev = await getEvent();
   try {
     const ids = await runDraw(ev.id);
-    const sent = await notifyDrawn(ev.id);
-    await log(ev, null, 'draw', `Ran the draw (${ids.length} people, ${sent} emails)`);
-    done(`Draw done: ${ids.length} people, ${sent} emails sent.`);
+    const r = await notifyDrawn(ev.id);
+    await log(ev, null, 'draw', `Ran the draw (${ids.length} people, ${r.sent} emails${r.failed ? `, ${r.failed} failed` : ''})`);
+    done(`Draw done: ${ids.length} people, ${r.sent} emails sent.${mailFailures(r)}`);
   } catch (e) {
     if (e instanceof DrawError || (e instanceof Error && e.message.startsWith('Need at least'))) done(e.message);
     throw e;
@@ -40,9 +66,9 @@ export async function redraw() {
   if (now() > redrawLockAt(ev)) done('Too late to re-draw: people have already seen their targets.');
   try {
     const ids = await runDraw(ev.id, { redraw: true });
-    const sent = await notifyDrawn(ev.id);
-    await log(ev, null, 'redraw', `Re-drew (${ids.length} people, ${sent} emails)`);
-    done(`Re-drawn: ${ids.length} people, ${sent} emails sent. No more re-draws left.`);
+    const r = await notifyDrawn(ev.id);
+    await log(ev, null, 'redraw', `Re-drew (${ids.length} people, ${r.sent} emails${r.failed ? `, ${r.failed} failed` : ''})`);
+    done(`Re-drawn: ${ids.length} people, ${r.sent} emails sent. No more re-draws left.${mailFailures(r)}`);
   } catch (e) {
     if (e instanceof DrawError || (e instanceof Error && e.message.startsWith('Need at least'))) done(e.message);
     throw e;
