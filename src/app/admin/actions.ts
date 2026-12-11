@@ -10,7 +10,7 @@ import { db, schema } from '@/db';
 import { requireAdmin } from '@/lib/auth';
 import { getEvent, redrawLockAt } from '@/lib/event';
 import { DrawError, runDraw } from '@/lib/draw';
-import { notifyDrawn, sendClipReminders, sendEventChanged, sendRsvpCheck } from '@/lib/jobs';
+import { eventChanges, notifyDrawn, sendClipReminders, sendEventChanged, sendRsvpCheck } from '@/lib/jobs';
 import { processPending } from '@/lib/video';
 import { OpError, log, reshuffleOrder, resetTheDraw } from '@/lib/admin-ops';
 import { now } from '@/lib/time';
@@ -127,7 +127,10 @@ export async function saveEvent(formData: FormData) {
 
   await log(ev, null, 'event', 'Saved event details' + (formData.get('notify') === 'on' ? ' and emailed guests' : ''));
   let msg = 'Event details saved.';
-  if (formData.get('notify') === 'on') msg += ` Emailed ${await sendEventChanged(await getEvent())} guests.`;
+  if (formData.get('notify') === 'on') {
+    const updated = await getEvent();
+    msg += ` Emailed ${await sendEventChanged(updated, eventChanges(ev, updated))} guests.`;
+  }
   done(msg);
 }
 

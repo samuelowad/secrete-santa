@@ -1,5 +1,6 @@
 import type { Metadata, Viewport } from 'next';
 import './globals.css';
+import { UpdateGuard } from '@/components/UpdateGuard';
 
 export const metadata: Metadata = {
   title: 'Secret Santa',
@@ -24,7 +25,10 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
           href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,700;1,9..144,600&family=Poppins:wght@400;500;600;800&family=Pacifico&display=swap"
         />
       </head>
-      <body>{children}</body>
+      <body>
+        {children}
+        <UpdateGuard version={process.env.VERCEL_DEPLOYMENT_ID ?? process.env.VERCEL_GIT_COMMIT_SHA ?? 'dev'} />
+      </body>
     </html>
   );
 }

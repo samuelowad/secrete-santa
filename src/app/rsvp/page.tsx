@@ -17,9 +17,9 @@ async function answer(formData: FormData) {
 }
 
 /** First-time RSVP, and the "Still coming?" check (?check=1) the host can resend any time. */
-export default async function Rsvp({ searchParams }: { searchParams: Promise<{ check?: string; error?: string }> }) {
+export default async function Rsvp({ searchParams }: { searchParams: Promise<{ check?: string; error?: string; pick?: string }> }) {
   const { event, me } = await requireParticipant();
-  const { check, error } = await searchParams;
+  const { check, error, pick } = await searchParams;
   const recheck = !!check || me.rsvp !== 'pending';
   const drawn = !!event.drawnAt;
   const party = `${shortDay(event.partyDate)}${event.doorsTime ? ', ' + event.doorsTime : ''}`;
@@ -53,7 +53,7 @@ export default async function Rsvp({ searchParams }: { searchParams: Promise<{ c
       <form action={answer} className="stack grow" style={{ gap: 18, flex: 1 }}>
         <div role="radiogroup" aria-label={`Are you coming on ${shortDay(event.partyDate)}?`} className="stack rise d2">
           <label className="choice yes">
-            <input type="radio" name="rsvp" value="yes" defaultChecked={recheck && me.rsvp === 'yes'} />
+            <input type="radio" name="rsvp" value="yes" defaultChecked={pick ? pick === 'yes' : recheck && me.rsvp === 'yes'} />
             <span className="dot" />
             <span>
               <b>{recheck ? 'Yes, still coming' : 'Yes, I’ll be there'}</b>
@@ -61,7 +61,7 @@ export default async function Rsvp({ searchParams }: { searchParams: Promise<{ c
             </span>
           </label>
           <label className="choice no">
-            <input type="radio" name="rsvp" value="no" defaultChecked={recheck && me.rsvp === 'no'} />
+            <input type="radio" name="rsvp" value="no" defaultChecked={pick ? pick === 'no' : recheck && me.rsvp === 'no'} />
             <span className="dot" />
             <span>
               <b>I can’t make it</b>

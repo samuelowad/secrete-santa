@@ -4,7 +4,7 @@ import { redirect } from 'next/navigation';
 import { db, schema } from '@/db';
 import type { Event, Participant } from '@/db/schema';
 import { adminEmails, env } from './env';
-import { getEvent } from './event';
+import { getEvent, today } from './event';
 import { requireUser, type SessionUser } from './auth';
 import { rerouteDropout } from './draw';
 import { sendMail, sendMany, templates } from './mail';
@@ -86,15 +86,29 @@ export async function setRsvp(
     const result = await rerouteDropout(event.id, me.id);
     if (result?.santaId && result.targetCodename) {
       const [santa] = await db
-        .select({ email: schema.users.email })
+        .select({ email: schema.users.email, name: schema.participants.name })
         .from(schema.participants)
         .innerJoin(schema.users, eq(schema.users.id, schema.participants.userId))
         .where(eq(schema.participants.id, result.santaId));
-      if (santa && notify) await sendMail(santa.email, templates.newTarget(`${env.APP_URL}/target`, result.targetCodename)).catch(console.error);
+      if (santa && notify) await sendMail(santa.email, templates.newTarget(`${env.APP_URL}/target`, result.targetCodename, 'dropout', { name: santa.name, ev: event, previous: me.codename })).catch(console.error);
     }
+    const stats = opts.byHost ? undefined : await hostStats(event);
     if (!opts.byHost) await sendMany(
-      [...adminEmails].map((to) => ({ to, mail: templates.hostDropout(`${env.APP_URL}/admin`, me.name, !!result) })),
+      [...adminEmails].map((to) => ({ to, mail: templates.hostDropout(`${env.APP_URL}/admin`, me.name, !!result, stats) })),
     );
   }
   return { ok: true };
+}
+
+/** Numbers for the host's "someone can't make it" email. */
+async function hostStats(event: Event) {
+  const people = await db.select({ id: schema.participants.id, rsvp: schema.participants.rsvp }).from(schema.participants).where(eq(schema.participants.eventId, event.id));
+  const givers = new Set(
+    (await db.select({ id: schema.assignments.giverId }).from(schema.assignments).where(eq(schema.assignments.eventId, event.id))).map((r) => r.id),
+  );
+  const t = today(event);
+  const clipped = new Set(
+    (await db.select({ id: schema.clips.participantId }).from(schema.clips).where(eq(schema.clips.day, t))).map((r) => r.id).filter((id) => givers.has(id)),
+  );
+  return { inDraw: givers.size, out: people.filter((p) => p.rsvp === 'no').length, clipsToday: clipped.size };
 }

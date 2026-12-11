@@ -5,7 +5,7 @@ import { redirect } from 'next/navigation';
 import { and, count, eq, gt, isNull, lt } from 'drizzle-orm';
 import { db, schema } from '@/db';
 import { adminEmails, env } from './env';
-import { now } from './time';
+import { now, shortDay } from './time';
 import { getEvent } from './event';
 import { sendMail, templates } from './mail';
 
@@ -66,20 +66,64 @@ export async function sendMagicLink(rawEmail: string, opts: { invite?: string; i
 }
 
 /** Creates a one-time sign-in link for a user and emails it. Used by sign-in and by the host's "Resend sign-in link". */
-export async function issueLoginLink(userId: string, email: string, next = '/home') {
+export async function issueLoginLink(userId: string, email: string, next = '/home', opts: { byHost?: boolean } = {}) {
   const t = token();
-  await db.insert(schema.loginTokens).values({
-    tokenHash: hash(t),
-    userId,
-    expiresAt: new Date(Date.now() + LINK_MINUTES * 60000),
-  });
+  const expiresAt = new Date(Date.now() + LINK_MINUTES * 60000);
+  await db.insert(schema.loginTokens).values({ tokenHash: hash(t), userId, expiresAt });
   const url = `${env.APP_URL}/auth/confirm?token=${t}&next=${encodeURIComponent(next)}`;
   // Local testing: print the link in the terminal running `npm run dev` (never in production).
   if (process.env.NODE_ENV !== 'production') console.log(`\n[auth] Sign-in link for ${email}:\n${url}\n[mail] Preview every email: ${env.APP_URL}/admin/emails\n`);
-  await sendMail(email, templates.magicLink(url)).catch((e) => {
+
+  const ev = await getEvent();
+  const [me] = await db
+    .select({ name: schema.participants.name })
+    .from(schema.participants)
+    .where(and(eq(schema.participants.userId, userId), eq(schema.participants.eventId, ev.id)));
+  const details = {
+    name: me?.name.trim().split(/\s+/)[0],
+    expiresAt,
+    tz: ev.timezone,
+    requestedFrom: opts.byHost ? 'The host' : await requestOrigin(),
+    partyLabel: shortDay(ev.partyDate).toUpperCase(),
+  };
+  await sendMail(email, templates.magicLink(url, details)).catch((e) => {
     if (process.env.NODE_ENV === 'production') throw e;
     console.warn('[mail] could not send (fine locally, use the link above):', e.message);
   });
+}
+
+/**
+ * "iPhone · Budapest" for the sign-in email, so a link someone else asked for looks wrong at a glance.
+ * Device from the user agent; city from Vercel's geo header (absent locally, so just the device).
+ */
+async function requestOrigin(): Promise<string | undefined> {
+  try {
+    const h = await headers();
+    const ua = h.get('user-agent') ?? '';
+    const device = /iPhone/.test(ua)
+      ? 'iPhone'
+      : /iPad/.test(ua)
+        ? 'iPad'
+        : /Android/.test(ua)
+          ? 'Android'
+          : /Macintosh|Mac OS X/.test(ua)
+            ? 'Mac'
+            : /Windows/.test(ua)
+              ? 'Windows'
+              : /Linux|CrOS/.test(ua)
+                ? 'Computer'
+                : undefined;
+    const rawCity = h.get('x-vercel-ip-city');
+    let city: string | undefined;
+    try {
+      city = rawCity ? decodeURIComponent(rawCity).slice(0, 40) : undefined;
+    } catch {
+      city = undefined;
+    }
+    return [device, city].filter(Boolean).join(' · ') || undefined;
+  } catch {
+    return undefined; // no request context
+  }
 }
 
 /** Signs a user out everywhere (e.g. after the host changes their email). */

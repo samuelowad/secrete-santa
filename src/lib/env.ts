@@ -6,7 +6,7 @@ const bool = z
   .transform((v) => v === 'true' || v === '1');
 
 const schema = z.object({
-  APP_URL: z.string().url().default('http://localhost:3001'),
+  APP_URL: z.string().url(),
   ADMIN_EMAILS: z.string().default(''),
   AUTH_SECRET: z.string().min(16, 'AUTH_SECRET must be at least 16 characters'),
   CRON_SECRET: z.string().min(8),
@@ -29,11 +29,29 @@ const schema = z.object({
   MAIL_FROM: z.string().default('Secret Santa <santa@example.com>'),
 });
 
+/**
+ * The site's public address, used in every email link and the invite link.
+ * Order: APP_URL if set; on Vercel, the project's production domain; locally, localhost:3001.
+ * On Vercel without APP_URL we never fall back to localhost (that sends guests to a dead link).
+ */
+function appUrl(): string | undefined {
+  const raw = process.env.APP_URL?.trim().replace(/^["']|["']$/g, '');
+  if (raw) {
+    // Accept "santa.getpetezy.com" as well as "https://santa.getpetezy.com".
+    const withScheme = /^https?:\/\//i.test(raw) ? raw : `https://${raw}`;
+    return withScheme.replace(/\/+$/, '');
+  }
+  if (process.env.VERCEL_PROJECT_PRODUCTION_URL) return `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}`;
+  if (process.env.VERCEL) return undefined; // fail loudly below
+  return 'http://localhost:3001';
+}
+
 function load() {
-  const parsed = schema.safeParse(process.env);
+  const parsed = schema.safeParse({ ...process.env, APP_URL: appUrl() });
   if (!parsed.success) {
     const issues = parsed.error.issues.map((i) => `  ${i.path.join('.')}: ${i.message}`).join('\n');
-    throw new Error(`Invalid environment variables:\n${issues}`);
+    const hint = parsed.error.issues.some((i) => i.path[0] === 'APP_URL') ? `\n  (APP_URL is read as "${appUrl() ?? ''}". It should look like https://santa.example.com)` : '';
+    throw new Error(`Invalid environment variables:\n${issues}${hint}`);
   }
   return parsed.data;
 }

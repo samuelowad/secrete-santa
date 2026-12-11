@@ -53,13 +53,13 @@ async function isInDraw(event: Event, id: string) {
   return !!row;
 }
 
-async function emailOf(participantId: string) {
+async function personOf(participantId: string) {
   const [row] = await db
-    .select({ email: schema.users.email })
+    .select({ email: schema.users.email, name: schema.participants.name })
     .from(schema.participants)
     .innerJoin(schema.users, eq(schema.users.id, schema.participants.userId))
     .where(eq(schema.participants.id, participantId));
-  return row?.email ?? null;
+  return row ?? null;
 }
 
 const quietly = (p: Promise<unknown>) => p.catch((e) => console.error('[mail]', e));
@@ -115,7 +115,7 @@ export async function changeEmail(event: Event, id: string, rawEmail: unknown) {
 export async function resendLink(event: Event, id: string) {
   const g = await getGuest(event, id);
   const [user] = await db.select().from(schema.users).where(eq(schema.users.id, g.userId));
-  await issueLoginLink(user.id, user.email);
+  await issueLoginLink(user.id, user.email, '/home', { byHost: true });
   await log(event, id, 'link', `Sent ${g.name} a new sign-in link`);
   return `New sign-in link sent to ${user.email}.`;
 }
@@ -148,9 +148,12 @@ export async function addToDraw(event: Event, id: string, notify: boolean) {
   }
   if (!g.onboardedAt) await db.update(schema.participants).set({ onboardedAt: new Date() }).where(eq(schema.participants.id, id));
   if (notify) {
-    const santaEmail = await emailOf(res.santaId);
-    if (santaEmail) await quietly(sendMail(santaEmail, templates.newTarget(`${env.APP_URL}/target`, res.joinerCodename, 'joined')));
-    await quietly(sendMail(g.email, templates.targetReady(`${env.APP_URL}/target`, res.joinerTargetCodename)));
+    const santa = await personOf(res.santaId);
+    if (santa)
+      await quietly(
+        sendMail(santa.email, templates.newTarget(`${env.APP_URL}/target`, res.joinerCodename, 'joined', { name: santa.name, ev: event, previous: res.joinerTargetCodename })),
+      );
+    await quietly(sendMail(g.email, templates.targetReady(`${env.APP_URL}/target`, res.joinerTargetCodename, { name: g.name, ev: event })));
   }
   await log(event, id, 'add', `Added ${g.name} to the draw. One Santa got a new target${notify ? ' (both emailed)' : ''}.`);
   return `${g.name} is in the draw. One other Santa now buys for them${notify ? '; both have been emailed' : ' (nobody emailed)'}.`;
@@ -166,8 +169,8 @@ export async function newCodename(event: Event, id: string, notify: boolean) {
     throw e;
   }
   if (notify && res.santaId) {
-    const santaEmail = await emailOf(res.santaId);
-    if (santaEmail) await quietly(sendMail(santaEmail, templates.codenameChanged(`${env.APP_URL}/target`, res.codename)));
+    const santa = await personOf(res.santaId);
+    if (santa) await quietly(sendMail(santa.email, templates.codenameChanged(`${env.APP_URL}/target`, res.codename, { name: santa.name, ev: event, previous: g.codename })));
   }
   await log(event, id, 'codename', `Gave ${g.name} a new codename${notify ? ' (their Santa was emailed)' : ''}`);
   return `New codename: ${res.codename}.${notify && res.santaId ? ' Their Santa has been emailed.' : ''}`;
@@ -195,8 +198,9 @@ export async function removeGuest(event: Event, id: string, confirm: unknown, no
     const res = await rerouteDropout(event.id, id);
     rerouted = !!res;
     if (notify && res?.santaId && res.targetCodename) {
-      const santaEmail = await emailOf(res.santaId);
-      if (santaEmail) await quietly(sendMail(santaEmail, templates.newTarget(`${env.APP_URL}/target`, res.targetCodename)));
+      const santa = await personOf(res.santaId);
+      if (santa)
+        await quietly(sendMail(santa.email, templates.newTarget(`${env.APP_URL}/target`, res.targetCodename, 'dropout', { name: santa.name, ev: event, previous: g.codename })));
     }
   }
   const clips = await db.select().from(schema.clips).where(eq(schema.clips.participantId, id));
